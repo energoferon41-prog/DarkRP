@@ -1,8 +1,5 @@
 name: Publish chat page
 on:
-  push:
-    branches: [main]
-    paths: ['neural-chat/site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read

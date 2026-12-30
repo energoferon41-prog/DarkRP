@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neural Chat</title>
+<style>body{background:#101827;color:#e5e7eb;font:18px system-ui;max-width:680px;margin:8vh auto;padding:24px}textarea,button{font:inherit;border-radius:10px;padding:14px}textarea{width:100%;box-sizing:border-box;background:#1f2937;color:white;border:1px solid #64748b}button{background:#60a5fa;border:0;margin:12px 0;cursor:pointer}a{color:#93c5fd}small{color:#aab8ca}</style>
+<h1>Neural Chat</h1><p>Собственный трансформер · обучение и генерация на GitHub Actions</p>
+<form id="chat"><textarea id="prompt" required maxlength="4000" rows="5" placeholder="Напишите вопрос"></textarea><button>Начать диалог</button></form>
+<p><small>Откроется форма GitHub Issue. Отправьте её и дождитесь ответа в комментариях. Диалог публичный, запуск доступен владельцу репозитория. Это может занять несколько минут.</small></p>
+<p><a href="https://github.com/energoferon41-prog/DarkRP/issues?q=is%3Aissue+Neural+chat">Открыть диалоги</a></p>
+<script>document.getElementById('chat').onsubmit=e=>{e.preventDefault();const p=new URLSearchParams({title:'Neural chat',body:document.getElementById('prompt').value});location.href='https://github.com/energoferon41-prog/DarkRP/issues/new?'+p};</script>
+</html>
