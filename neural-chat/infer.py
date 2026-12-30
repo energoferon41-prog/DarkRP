@@ -87,9 +87,18 @@ issue=event["issue"]
 url=f'https://api.github.com/repos/{os.environ["GITHUB_REPOSITORY"]}/issues/{issue["number"]}/comments'
 headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"}
 r=requests.get(url,headers=headers,timeout=30);r.raise_for_status()
-question=issue.get("body") or "Привет"
-if event.get("comment"): question=event["comment"]["body"]
-prompt="Пользователь: "+question[:500]+"\nСеть: "
+turns=["Пользователь: "+(issue.get("body") or "Привет")[:500]]
+if event.get("comment"):
+    owner=os.environ["GITHUB_REPOSITORY"].split("/")[0]
+    target=event["comment"]["id"]
+    for comment in r.json():
+        body=comment.get("body") or ""
+        if comment["id"] > target: break
+        if body.startswith("**Neural Chat**"):
+            turns.append("Сеть: "+body.split("\n",1)[-1].strip()[:500])
+        elif comment["user"]["login"] == owner:
+            turns.append("Пользователь: "+body[:500])
+prompt="\n".join(turns[-5:])+"\nСеть: "
 ids=[stoi.get(c,stoi.get(" ",0)) for c in prompt]
 with torch.inference_mode():
     for _ in range(180):
