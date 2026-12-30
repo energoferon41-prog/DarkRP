@@ -1,33 +1,102 @@
-import json
-import os
-import requests
+import json, os, math
+from pathlib import Path
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from torch import nn
+from torch.nn import functional as F
+import requests
 
-with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
-    event = json.load(f)
-issue = event["issue"]
-url = f'https://api.github.com/repos/{os.environ["GITHUB_REPOSITORY"]}/issues/{issue["number"]}/comments'
-headers = {"Authorization": f'Bearer {os.environ["GH_TOKEN"]}', "Accept": "application/vnd.github+json"}
-r = requests.get(url, headers=headers, params={"per_page": 100}, timeout=30)
-r.raise_for_status()
-messages = [{"role": "system", "content": "You are a helpful assistant. Reply in the user's language."}]
-messages.append({"role": "user", "content": (issue.get("body") or "Hello")[:4000]})
-for c in r.json():
-    body = c.get("body") or ""
-    if body.startswith("**Neural Chat**"):
-        messages.append({"role": "assistant", "content": body.split("\n", 1)[-1].strip()[:4000]})
-    elif c["user"]["login"] == os.environ["GITHUB_REPOSITORY"].split("/")[0]:
-        messages.append({"role": "user", "content": body[:4000]})
-model_id = "Qwen/Qwen2.5-0.5B-Instruct"
 torch.set_num_threads(4)
-tokenizer = AutoTokenizer.from_pretrained(model_id)
-model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32)
-model.eval()
-prompt = tokenizer.apply_chat_template(messages[-9:], tokenize=False, add_generation_prompt=True)
-inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=2048)
+torch.manual_seed(42)
+root=Path("neural-chat")
+facts=[
+("почему небо голубое","Небо голубое из-за рассеяния солнечного света молекулами воздуха. Короткие волны рассеиваются сильнее длинных."),
+("что такое нейросеть","Нейросеть состоит из вычислительных слоев. Каждый слой преобразует числа с помощью весов и нелинейных функций."),
+("что такое солнце","Солнце это звезда в центре Солнечной системы. В его ядре водород превращается в гелий."),
+("что такое вода","Вода состоит из молекул H2O. Она бывает жидкой, твердой и газообразной."),
+("что такое компьютер","Компьютер обрабатывает данные и выполняет программы. Процессор выполняет инструкции."),
+("что такое математика","Математика изучает числа, формы, структуры и закономерности."),
+("привет","Привет! Чем я могу помочь?"),
+("как дела","Все хорошо. Готов отвечать на вопросы."),
+("кто ты","Я маленькая языковая нейросеть, обученная с нуля для эксперимента."),
+("что такое земля","Земля это планета, на которой мы живем. Она вращается вокруг Солнца."),
+("почему идет дождь","Водяной пар охлаждается и превращается в капли. Когда капли становятся достаточно большими, они падают."),
+("что такое свет","Свет это электромагнитное излучение, которое может воспринимать глаз."),
+("что такое число","Число помогает считать предметы и измерять величины."),
+("что такое язык","Язык помогает людям выражать мысли и общаться."),
+("как учится нейросеть","При обучении сеть делает предсказание, измеряет ошибку и изменяет веса."),
+("что такое энергия","Энергия описывает способность системы совершать работу и изменяться.")
+]
+import random
+rng=random.Random(42)
+lines=[]
+for q,a in facts:
+    for pre in ["", "Расскажи: ", "Объясни: "]:
+        lines.append("Пользователь: "+pre+q+"?\nСеть: "+a+"\n")
+    lines.append("Пользователь: "+q.capitalize()+"\nСеть: "+a+"\n")
+rng.shuffle(lines)
+corpus="".join(lines)
+chars=sorted(set(corpus))
+stoi={c:i for i,c in enumerate(chars)}
+itos={i:c for c,i in stoi.items()}
+class Block(nn.Module):
+    def __init__(self,d):
+        super().__init__()
+        self.l1=nn.LayerNorm(d)
+        self.att=nn.MultiheadAttention(d,4,batch_first=True)
+        self.l2=nn.LayerNorm(d)
+        self.ff=nn.Sequential(nn.Linear(d,4*d),nn.GELU(),nn.Linear(4*d,d))
+    def forward(self,x,mask):
+        z=self.l1(x)
+        x=x+self.att(z,z,z,attn_mask=mask,need_weights=False)[0]
+        return x+self.ff(self.l2(x))
+class GPT(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.emb=nn.Embedding(len(chars),64)
+        self.pos=nn.Embedding(96,64)
+        self.blocks=nn.ModuleList([Block(64) for _ in range(2)])
+        self.norm=nn.LayerNorm(64)
+        self.head=nn.Linear(64,len(chars),bias=False)
+    def forward(self,t):
+        n=t.shape[1]
+        x=self.emb(t)+self.pos(torch.arange(n))
+        mask=torch.triu(torch.ones(n,n,dtype=torch.bool),1)
+        for b in self.blocks: x=b(x,mask)
+        return self.head(self.norm(x))
+net=GPT()
+checkpoint=root/"model.pt"
+if checkpoint.exists():
+    net.load_state_dict(torch.load(checkpoint,weights_only=True))
+else:
+    data=torch.tensor([stoi[c] for c in corpus])
+    opt=torch.optim.AdamW(net.parameters(),lr=0.002)
+    for step in range(600):
+        starts=torch.randint(len(data)-97,(16,))
+        batch=torch.stack([data[i:i+97] for i in starts])
+        logits=net(batch[:,:96])
+        loss=F.cross_entropy(logits.reshape(-1,len(chars)),batch[:,1:].reshape(-1))
+        opt.zero_grad()
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(net.parameters(),1.0)
+        opt.step()
+        if step%100==0: print(step,loss.item(),flush=True)
+    torch.save(net.state_dict(),checkpoint)
+net.eval()
+event=json.load(open(os.environ["GITHUB_EVENT_PATH"],encoding="utf-8"))
+issue=event["issue"]
+url=f'https://api.github.com/repos/{os.environ["GITHUB_REPOSITORY"]}/issues/{issue["number"]}/comments'
+headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"}
+r=requests.get(url,headers=headers,timeout=30);r.raise_for_status()
+question=issue.get("body") or "Привет"
+if event.get("comment"): question=event["comment"]["body"]
+prompt="Пользователь: "+question[:500]+"\nСеть: "
+ids=[stoi.get(c,stoi.get(" ",0)) for c in prompt]
 with torch.inference_mode():
-    output = model.generate(**inputs, max_new_tokens=256, do_sample=True, temperature=0.7, top_p=0.9, pad_token_id=tokenizer.eos_token_id)
-answer = tokenizer.decode(output[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True).strip()
-r = requests.post(url, headers=headers, json={"body": "**Neural Chat**\n\n" + (answer or "(empty response)")}, timeout=30)
-r.raise_for_status()
+    for _ in range(180):
+        logits=net(torch.tensor([ids[-96:]]))[0,-1]/0.75
+        vals,idx=torch.topk(logits,8)
+        nxt=idx[torch.multinomial(torch.softmax(vals,dim=0),1)].item()
+        ids.append(nxt)
+        if itos[nxt]=="\n": break
+answer="".join(itos[i] for i in ids[-(len(ids)-len(prompt)):]) if len(ids)>len(prompt) else ""
+r=requests.post(url,headers=headers,json={"body":"**Neural Chat**\n\n"+answer.strip()},timeout=30);r.raise_for_status()
